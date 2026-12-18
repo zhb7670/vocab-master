@@ -1,0 +1,18 @@
+{
+  "name": "VocabFlow 个人智能记词本",
+  "short_name": "VocabFlow",
+  "description": "支持电脑与手机实时同步、科学抗遗忘、英美双发音的个人单词记忆应用",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#4f46e5",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,439 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import seedRaw from '../data/seedData.json';
+import type {
+  DailyLog,
+  ProgressState,
+  ReadingPassage,
+  RelatedWord,
+  ReviewRating,
+  SupabaseConfig,
+  UserSettings,
+  WordItem,
+} from '../types/vocab';
+import { parseVocabMarkdown } from '../utils/markdownParser';
+import { getTodayDateStr, isStubbornWord, scheduleNextReview } from '../utils/srs';
+import { isSupabaseConfigured, syncWithSupabase } from '../utils/supabaseSync';
+
+const KEYS = {
+  WORDS: 'vocabflow_words_v1',
+  PASSAGES: 'vocabflow_passages_v1',
+  PROGRESS: 'vocabflow_progress_v1',
+  LOGS: 'vocabflow_logs_v1',
+  SETTINGS: 'vocabflow_settings_v1',
+  SUPABASE: 'vocabflow_supabase_v1',
+  LAST_SYNC: 'vocabflow_last_sync_v1',
+};
+
+const DEFAULT_SETTINGS: UserSettings = {
+  defaultAccent: 'us',
+  autoPlayAudio: true,
+  dailyNewLimit: 15,
+  dailyReviewLimit: 80,
+  showPhoneticOnFront: true,
+};
+
+const ENV_SUPABASE: SupabaseConfig = {
+  url: import.meta.env.VITE_SUPABASE_URL || '',
+  anonKey: import.meta.env.VITE_SUPABASE_ANON_KEY || '',
+  syncCode: '',
+};
+
+const SEED_DATA = seedRaw as { words: WordItem[]; passages: ReadingPassage[] };
+
+function loadJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function useVocabStore() {
+  const [words, setWords] = useState<WordItem[]>(() => {
+    const saved = loadJson<WordItem[] | null>(KEYS.WORDS, null);
+    if (saved && saved.length > 0) return saved;
+    return SEED_DATA.words;
+  });
+
+  const [passages, setPassages] = useState<ReadingPassage[]>(() => {
+    const saved = loadJson<ReadingPassage[] | null>(KEYS.PASSAGES, null);
+    if (saved && saved.length > 0) return saved;
+    return SEED_DATA.passages;
+  });
+
+  const [progressMap, setProgressMap] = useState<Record<string, ProgressState>>(() =>
+    loadJson<Record<string, ProgressState>>(KEYS.PROGRESS, {})
+  );
+
+  const [dailyLogs, setDailyLogs] = useState<Record<string, DailyLog>>(() =>
+    loadJson<Record<string, DailyLog>>(KEYS.LOGS, {})
+  );
+
+  const [settings, setSettings] = useState<UserSettings>(() => ({
+    ...DEFAULT_SETTINGS,
+    ...loadJson<Partial<UserSettings>>(KEYS.SETTINGS, {}),
+  }));
+
+  const [supabaseConfig, setSupabaseConfig] = useState<SupabaseConfig>(() => {
+    const saved = loadJson<Partial<SupabaseConfig>>(KEYS.SUPABASE, {});
+    return {
+      url: saved.url || ENV_SUPABASE.url,
+      anonKey: saved.anonKey || ENV_SUPABASE.anonKey,
+      syncCode: saved.syncCode || '',
+    };
+  });
+
+  const [lastSyncedAt, setLastSyncedAt] = useState<number>(() =>
+    loadJson<number>(KEYS.LAST_SYNC, 0)
+  );
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'success' | 'error'>('idle');
+  const [syncMessage, setSyncMessage] = useState<string>('');
+
+  // Persist to localStorage
+  useEffect(() => {
+    localStorage.setItem(KEYS.WORDS, JSON.stringify(words));
+  }, [words]);
+
+  useEffect(() => {
+    localStorage.setItem(KEYS.PASSAGES, JSON.stringify(passages));
+  }, [passages]);
+
+  useEffect(() => {
+    localStorage.setItem(KEYS.PROGRESS, JSON.stringify(progressMap));
+  }, [progressMap]);
+
+  useEffect(() => {
+    localStorage.setItem(KEYS.LOGS, JSON.stringify(dailyLogs));
+  }, [dailyLogs]);
+
+  useEffect(() => {
+    localStorage.setItem(KEYS.SETTINGS, JSON.stringify(settings));
+  }, [settings]);
+
+  useEffect(() => {
+    localStorage.setItem(KEYS.SUPABASE, JSON.stringify(supabaseConfig));
+  }, [supabaseConfig]);
+
+  useEffect(() => {
+    if (lastSyncedAt) {
+      localStorage.setItem(KEYS.LAST_SYNC, JSON.stringify(lastSyncedAt));
+    }
+  }, [lastSyncedAt]);
+
+  // Keep latest snapshot in ref for debounced background sync
+  const latestRef = useRef({ words, progressMap, dailyLogs, supabaseConfig });
+  latestRef.current = { words, progressMap, dailyLogs, supabaseConfig };
+
+  const syncTimerRef = useRef<number | null>(null);
+
+  const triggerSync = useCallback(async (overrideConfig?: SupabaseConfig) => {
+    const cfg = overrideConfig ?? latestRef.current.supabaseConfig;
+    if (!isSupabaseConfigured(cfg)) {
+      return null;
+    }
+    setSyncStatus('syncing');
+    setSyncMessage('正在同步云端...');
+    try {
+      const res = await syncWithSupabase(cfg, {
+        words: latestRef.current.words,
+        progressMap: latestRef.current.progressMap,
+        dailyLogs: latestRef.current.dailyLogs,
+      });
+      setWords(res.merged.words);
+      setProgressMap(res.merged.progressMap);
+      setDailyLogs(res.merged.dailyLogs);
+      setLastSyncedAt(res.syncedAt);
+      setSyncStatus('success');
+      setSyncMessage(
+        `同步成功（拉取 ${res.pulledWords} 词 / ${res.pulledProgress} 进度）`
+      );
+      return res;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '同步失败';
+      setSyncStatus('error');
+      setSyncMessage(msg);
+      return null;
+    }
+  }, []);
+
+  const scheduleAutoSync = useCallback(() => {
+    if (!isSupabaseConfigured(latestRef.current.supabaseConfig)) return;
+    if (syncTimerRef.current) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+    syncTimerRef.current = window.setTimeout(() => {
+      triggerSync();
+    }, 3000);
+  }, [triggerSync]);
+
+  // Initial sync on app load if configured
+  useEffect(() => {
+    if (isSupabaseConfigured(supabaseConfig)) {
+      triggerSync(supabaseConfig);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const recordReview = useCallback(
+    (wordId: string, rating: ReviewRating) => {
+      const now = Date.now();
+      const today = getTodayDateStr();
+
+      setProgressMap((prev) => {
+        const cur = prev[wordId];
+        const isNew = !cur || cur.status === 'new';
+        const next = scheduleNextReview(cur, wordId, rating, now);
+
+        setDailyLogs((prevLogs) => {
+          const log = prevLogs[today] || {
+            date: today,
+            reviewedCount: 0,
+            forgotCount: 0,
+            newCount: 0,
+          };
+          return {
+            ...prevLogs,
+            [today]: {
+              date: today,
+              reviewedCount: log.reviewedCount + 1,
+              forgotCount: log.forgotCount + (rating === 1 ? 1 : 0),
+              newCount: log.newCount + (isNew ? 1 : 0),
+            },
+          };
+        });
+
+        return { ...prev, [wordId]: next };
+      });
+
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync]
+  );
+
+  const upsertWord = useCallback(
+    (item: Omit<WordItem, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }) => {
+      const now = Date.now();
+      const id =
+        item.id ||
+        `w-${item.word
+          .toLowerCase()
+          .trim()
+          .replace(/[^a-z0-9]+/g, '-')}-${now.toString(36).slice(-4)}`;
+
+      setWords((prev) => {
+        const idx = prev.findIndex((w) => w.id === id);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = { ...prev[idx], ...item, id, updatedAt: now };
+          return next;
+        }
+        return [{ ...item, id, createdAt: now, updatedAt: now }, ...prev];
+      });
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync]
+  );
+
+  const promoteRelatedWord = useCallback(
+    (rel: RelatedWord, parentCategory: string) => {
+      const exists = words.some((w) => w.word.toLowerCase() === rel.word.toLowerCase());
+      if (exists) return false;
+      upsertWord({
+        word: rel.word,
+        category: parentCategory,
+        phoneticUs: rel.phonetic,
+        phoneticUk: rel.phonetic,
+        meaning: rel.info || '由变形/相关词加入',
+        examples: rel.examples || [],
+        relatedWords: [],
+        collocations: [],
+        similarWords: [],
+        tips: [],
+      });
+      return true;
+    },
+    [words, upsertWord]
+  );
+
+  const deleteWord = useCallback(
+    (wordId: string) => {
+      setWords((prev) => prev.filter((w) => w.id !== wordId));
+      setProgressMap((prev) => {
+        const next = { ...prev };
+        delete next[wordId];
+        return next;
+      });
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync]
+  );
+
+  const importMarkdown = useCallback(
+    (mdText: string, defaultCategory = '自定义导入') => {
+      const parsed = parseVocabMarkdown(mdText, defaultCategory);
+      if (parsed.words.length === 0 && parsed.passages.length === 0) {
+        return { added: 0, updated: 0, addedPassages: 0 };
+      }
+
+      let added = 0;
+      let updated = 0;
+      let addedPassages = 0;
+      const now = Date.now();
+
+      if (parsed.words.length > 0) {
+        setWords((prev) => {
+          const byLower = new Map(prev.map((w) => [w.word.toLowerCase(), w]));
+          for (const incoming of parsed.words) {
+            const key = incoming.word.toLowerCase();
+            const existing = byLower.get(key);
+            if (existing) {
+              byLower.set(key, {
+                ...existing,
+                ...incoming,
+                id: existing.id,
+                createdAt: existing.createdAt,
+                updatedAt: now,
+              });
+              updated++;
+            } else {
+              byLower.set(key, { ...incoming, createdAt: now, updatedAt: now });
+              added++;
+            }
+          }
+          return Array.from(byLower.values());
+        });
+      }
+
+      if (parsed.passages.length > 0) {
+        setPassages((prev) => {
+          const byTitle = new Map(prev.map((p) => [p.title.trim(), p]));
+          for (const incoming of parsed.passages) {
+            if (!byTitle.has(incoming.title.trim())) {
+              byTitle.set(incoming.title.trim(), incoming);
+              addedPassages++;
+            } else {
+              byTitle.set(incoming.title.trim(), incoming);
+            }
+          }
+          return Array.from(byTitle.values());
+        });
+      }
+
+      scheduleAutoSync();
+      return { added, updated, addedPassages };
+    },
+    [scheduleAutoSync]
+  );
+
+  const exportBackupJson = useCallback(() => {
+    const payload = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      words,
+      progressMap,
+      dailyLogs,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `vocabflow-backup-${getTodayDateStr()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [words, progressMap, dailyLogs]);
+
+  const importBackupJson = useCallback(
+    (jsonText: string) => {
+      const data = JSON.parse(jsonText);
+      if (Array.isArray(data.words)) setWords(data.words);
+      if (data.progressMap && typeof data.progressMap === 'object') setProgressMap(data.progressMap);
+      if (data.dailyLogs && typeof data.dailyLogs === 'object') setDailyLogs(data.dailyLogs);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync]
+  );
+
+  // Derived statistics
+  const stats = useMemo(() => {
+    const now = Date.now();
+    const today = getTodayDateStr();
+    const todayLog = dailyLogs[today] || { date: today, reviewedCount: 0, forgotCount: 0, newCount: 0 };
+
+    let mastered = 0;
+    let learning = 0;
+    let dueCount = 0;
+    let stubbornCount = 0;
+    let newCount = 0;
+
+    for (const w of words) {
+      const p = progressMap[w.id];
+      if (!p || p.status === 'new') {
+        newCount++;
+      } else {
+        if (p.status === 'mastered') mastered++;
+        else learning++;
+        if (p.dueAt <= now) dueCount++;
+        if (isStubbornWord(p)) stubbornCount++;
+      }
+    }
+
+    // Calculate streak
+    let streak = 0;
+    const cursor = new Date();
+    for (let i = 0; i < 365; i++) {
+      const y = cursor.getFullYear();
+      const m = String(cursor.getMonth() + 1).padStart(2, '0');
+      const d = String(cursor.getDate()).padStart(2, '0');
+      const key = `${y}-${m}-${d}`;
+      const log = dailyLogs[key];
+      if (log && log.reviewedCount > 0) {
+        streak++;
+      } else if (i > 0) {
+        break;
+      }
+      cursor.setDate(cursor.getDate() - 1);
+    }
+
+    const categories = Array.from(new Set(words.map((w) => w.category)));
+
+    return {
+      totalWords: words.length,
+      mastered,
+      learning,
+      newCount,
+      dueCount,
+      stubbornCount,
+      todayReviewed: todayLog.reviewedCount,
+      todayForgot: todayLog.forgotCount,
+      todayNew: todayLog.newCount,
+      streak,
+      categories,
+    };
+  }, [words, progressMap, dailyLogs]);
+
+  return {
+    words,
+    passages,
+    progressMap,
+    dailyLogs,
+    settings,
+    setSettings,
+    supabaseConfig,
+    setSupabaseConfig,
+    lastSyncedAt,
+    syncStatus,
+    syncMessage,
+    stats,
+    recordReview,
+    upsertWord,
+    promoteRelatedWord,
+    deleteWord,
+    importMarkdown,
+    exportBackupJson,
+    importBackupJson,
+    triggerSync,
+    isCloudEnabled: isSupabaseConfigured(supabaseConfig),
+  };
+}
