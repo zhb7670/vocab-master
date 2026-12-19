@@ -29,6 +29,9 @@ jobs:
         run: npm ci
       - name: Build
         run: npm run build
+        env:
+          VITE_SUPABASE_URL: https://nxlwascrltdekwtcwxtz.supabase.co
+          VITE_SUPABASE_ANON_KEY: sb_publishable_TsQS7KSd8zOnY1RMby_yfQ_HxNxiV9j
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact

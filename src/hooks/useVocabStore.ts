@@ -12,6 +12,7 @@ import type {
   WordItem,
 } from '../types/vocab';
 import { isGistConfigured, syncWithGitHubGist } from '../utils/gistSync';
+import { consumeMagicSyncFromHash } from '../utils/magicLink';
 import { parseVocabMarkdown } from '../utils/markdownParser';
 import { getTodayDateStr, isStubbornWord, scheduleNextReview } from '../utils/srs';
 import { isSupabaseConfigured, syncWithSupabase } from '../utils/supabaseSync';
@@ -79,12 +80,27 @@ export function useVocabStore() {
     ...loadJson<Partial<UserSettings>>(KEYS.SETTINGS, {}),
   }));
 
-  const [gistConfig, setGistConfig] = useState<GistConfig>(() =>
-    loadJson<GistConfig>(KEYS.GIST, { token: '', gistId: '' })
-  );
+  const [magicImported, setMagicImported] = useState(false);
+
+  // Consume one-click magic sync link (#sync=...) once on startup
+  const magicStartupRef = useRef<ReturnType<typeof consumeMagicSyncFromHash> | undefined>(undefined);
+  if (magicStartupRef.current === undefined) {
+    magicStartupRef.current = consumeMagicSyncFromHash();
+  }
+
+  const [gistConfig, setGistConfig] = useState<GistConfig>(() => {
+    const saved = loadJson<GistConfig>(KEYS.GIST, { token: '', gistId: '' });
+    if (magicStartupRef.current?.gist) {
+      return magicStartupRef.current.gist;
+    }
+    return saved;
+  });
 
   const [supabaseConfig, setSupabaseConfig] = useState<SupabaseConfig>(() => {
     const saved = loadJson<Partial<SupabaseConfig>>(KEYS.SUPABASE, {});
+    if (magicStartupRef.current?.supabase) {
+      return magicStartupRef.current.supabase;
+    }
     return {
       url: saved.url || ENV_SUPABASE.url,
       anonKey: saved.anonKey || ENV_SUPABASE.anonKey,
@@ -269,8 +285,12 @@ export function useVocabStore() {
     }, 2500);
   }, [triggerSync]);
 
-  // Initial sync on app load if configured
+  // Initial sync on app load if configured (including magic link auto-import)
   useEffect(() => {
+    if (magicStartupRef.current) {
+      setMagicImported(true);
+      window.setTimeout(() => setMagicImported(false), 6000);
+    }
     if (isGistConfigured(gistConfig) || isSupabaseConfigured(supabaseConfig)) {
       triggerSync('all', gistConfig, supabaseConfig);
     }
@@ -541,6 +561,7 @@ export function useVocabStore() {
     exportBackupJson,
     importBackupJson,
     triggerSync,
+    magicImported,
     isCloudEnabled: isGistConfigured(gistConfig) || isSupabaseConfigured(supabaseConfig),
     isDualCloud: isGistConfigured(gistConfig) && isSupabaseConfigured(supabaseConfig),
   };

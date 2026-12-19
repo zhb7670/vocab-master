@@ -7,14 +7,18 @@ import {
   Download,
   ExternalLink,
   KeyRound,
+  Link2,
+  QrCode,
   RefreshCw,
   Upload,
   Volume2,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import QRCode from 'qrcode';
+import { useEffect, useRef, useState } from 'react';
 import type { GistConfig, SupabaseConfig, UserSettings } from '../types/vocab';
-import { GITHUB_TOKEN_CREATE_URL } from '../utils/gistSync';
-import { SUPABASE_SQL_SCHEMA } from '../utils/supabaseSync';
+import { GITHUB_TOKEN_CREATE_URL, isGistConfigured } from '../utils/gistSync';
+import { buildMagicSyncUrl } from '../utils/magicLink';
+import { isSupabaseConfigured, SUPABASE_SQL_SCHEMA } from '../utils/supabaseSync';
 
 interface SettingsViewProps {
   settings: UserSettings;
@@ -54,7 +58,31 @@ export function SettingsView({
   const [copiedSql, setCopiedSql] = useState(false);
   const [showSql, setShowSql] = useState(false);
   const [showSupabase, setShowSupabase] = useState(true);
+  const [copiedMagic, setCopiedMagic] = useState(false);
+  const [showQr, setShowQr] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const hasAnyCloud = isGistConfigured(gistConfig) || isSupabaseConfigured(supabaseConfig);
+
+  useEffect(() => {
+    if (!showQr || !hasAnyCloud) {
+      setQrDataUrl('');
+      return;
+    }
+    const url = buildMagicSyncUrl(gistConfig, supabaseConfig);
+    QRCode.toDataURL(url, { width: 220, margin: 2, color: { dark: '#0f172a', light: '#ffffff' } })
+      .then(setQrDataUrl)
+      .catch(() => setQrDataUrl(''));
+  }, [showQr, hasAnyCloud, gistConfig, supabaseConfig]);
+
+  const handleCopyMagicLink = async () => {
+    if (!hasAnyCloud) return;
+    const url = buildMagicSyncUrl(gistConfig, supabaseConfig);
+    await navigator.clipboard.writeText(url);
+    setCopiedMagic(true);
+    window.setTimeout(() => setCopiedMagic(false), 2500);
+  };
 
   const handleCopySql = async () => {
     await navigator.clipboard.writeText(SUPABASE_SQL_SCHEMA);
@@ -80,6 +108,52 @@ export function SettingsView({
 
   return (
     <div className="mx-auto max-w-2xl space-y-5 pb-8">
+      {/* One-Click Magic Sync Link & Offline QR Code */}
+      {hasAnyCloud && (
+        <section className="rounded-3xl border-2 border-emerald-200 bg-gradient-to-br from-emerald-50/80 via-white to-brand-50/40 p-5 shadow-card sm:p-6">
+          <div className="flex items-center gap-2">
+            <div className="rounded-xl bg-emerald-600 p-1.5 text-white">
+              <Link2 className="h-4 w-4" />
+            </div>
+            <h2 className="text-base font-bold text-slate-900">
+              换设备 / 新浏览器：一键免配置同步（零输入）
+            </h2>
+          </div>
+          <p className="mt-2 text-xs leading-relaxed text-slate-600">
+            把下方专属链接存为书签或发到微信「文件传输助手」，或直接用手机扫码打开——新浏览器会<strong>自动导入当前所有同步配置并秒拉最新记录</strong>，随后自动清除地址栏密钥（纯本地解码，不经过第三方服务器）。
+          </p>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleCopyMagicLink}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 active:scale-95"
+            >
+              {copiedMagic ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+              <span>{copiedMagic ? '已复制专属同步链接！' : '复制一键同步链接'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowQr((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+            >
+              <QrCode className="h-4 w-4 text-brand-600" />
+              <span>{showQr ? '收起手机二维码' : '显示手机扫码二维码'}</span>
+            </button>
+          </div>
+
+          {showQr && qrDataUrl && (
+            <div className="mt-4 flex flex-col items-center rounded-2xl border border-slate-200 bg-white p-4">
+              <img src={qrDataUrl} alt="一键同步二维码" className="h-48 w-48 rounded-lg" />
+              <p className="mt-2 text-[11px] text-slate-500">
+                手机微信或相机扫码，在浏览器中打开即可 0 秒同步（二维码纯本地生成，请勿分享给他人）
+              </p>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Primary: GitHub Secret Gist Sync */}
       <section className="rounded-3xl border-2 border-brand-200 bg-white p-5 shadow-card sm:p-6">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">

@@ -1,3 +1,7 @@
+# Local private notes (never commit to public repo)
+个人配置与使用备忘录.md
+*.local
+
 # Logs
 logs
 *.log

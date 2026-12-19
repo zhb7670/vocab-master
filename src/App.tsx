@@ -121,6 +121,11 @@ export default function App() {
 
       {/* Main Content */}
       <main className="mx-auto max-w-5xl px-4 pb-24 pt-5 sm:px-6 md:pb-10">
+        {store.magicImported && (
+          <div className="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-center text-xs font-semibold text-emerald-800 shadow-sm">
+            已通过一键同步链接自动配置云端同步，正在拉取你的最新词库与复习记录！（地址栏已自动清除密钥）
+          </div>
+        )}
         {activeTab === 'dashboard' && (
           <DashboardView
             words={store.words}
