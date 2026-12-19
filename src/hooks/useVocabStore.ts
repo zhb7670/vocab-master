@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import seedRaw from '../data/seedData.json';
 import type {
   DailyLog,
+  GistConfig,
   ProgressState,
   ReadingPassage,
   RelatedWord,
@@ -10,6 +11,7 @@ import type {
   UserSettings,
   WordItem,
 } from '../types/vocab';
+import { isGistConfigured, syncWithGitHubGist } from '../utils/gistSync';
 import { parseVocabMarkdown } from '../utils/markdownParser';
 import { getTodayDateStr, isStubbornWord, scheduleNextReview } from '../utils/srs';
 import { isSupabaseConfigured, syncWithSupabase } from '../utils/supabaseSync';
@@ -20,6 +22,7 @@ const KEYS = {
   PROGRESS: 'vocabflow_progress_v1',
   LOGS: 'vocabflow_logs_v1',
   SETTINGS: 'vocabflow_settings_v1',
+  GIST: 'vocabflow_gist_v1',
   SUPABASE: 'vocabflow_supabase_v1',
   LAST_SYNC: 'vocabflow_last_sync_v1',
 };
@@ -76,6 +79,10 @@ export function useVocabStore() {
     ...loadJson<Partial<UserSettings>>(KEYS.SETTINGS, {}),
   }));
 
+  const [gistConfig, setGistConfig] = useState<GistConfig>(() =>
+    loadJson<GistConfig>(KEYS.GIST, { token: '', gistId: '' })
+  );
+
   const [supabaseConfig, setSupabaseConfig] = useState<SupabaseConfig>(() => {
     const saved = loadJson<Partial<SupabaseConfig>>(KEYS.SUPABASE, {});
     return {
@@ -113,6 +120,10 @@ export function useVocabStore() {
   }, [settings]);
 
   useEffect(() => {
+    localStorage.setItem(KEYS.GIST, JSON.stringify(gistConfig));
+  }, [gistConfig]);
+
+  useEffect(() => {
     localStorage.setItem(KEYS.SUPABASE, JSON.stringify(supabaseConfig));
   }, [supabaseConfig]);
 
@@ -123,20 +134,55 @@ export function useVocabStore() {
   }, [lastSyncedAt]);
 
   // Keep latest snapshot in ref for debounced background sync
-  const latestRef = useRef({ words, progressMap, dailyLogs, supabaseConfig });
-  latestRef.current = { words, progressMap, dailyLogs, supabaseConfig };
+  const latestRef = useRef({ words, passages, progressMap, dailyLogs, gistConfig, supabaseConfig });
+  latestRef.current = { words, passages, progressMap, dailyLogs, gistConfig, supabaseConfig };
 
   const syncTimerRef = useRef<number | null>(null);
 
-  const triggerSync = useCallback(async (overrideConfig?: SupabaseConfig) => {
-    const cfg = overrideConfig ?? latestRef.current.supabaseConfig;
-    if (!isSupabaseConfigured(cfg)) {
+  const triggerSync = useCallback(async (overrideGist?: GistConfig, overrideSupabase?: SupabaseConfig) => {
+    const gCfg = overrideGist ?? latestRef.current.gistConfig;
+    const sCfg = overrideSupabase ?? latestRef.current.supabaseConfig;
+
+    // Prefer GitHub Secret Gist if configured
+    if (isGistConfigured(gCfg)) {
+      setSyncStatus('syncing');
+      setSyncMessage('正在与 GitHub 私有 Gist 双向同步...');
+      try {
+        const res = await syncWithGitHubGist(gCfg, {
+          words: latestRef.current.words,
+          passages: latestRef.current.passages,
+          progressMap: latestRef.current.progressMap,
+          dailyLogs: latestRef.current.dailyLogs,
+        });
+        setWords(res.merged.words);
+        setPassages(res.merged.passages);
+        setProgressMap(res.merged.progressMap);
+        setDailyLogs(res.merged.dailyLogs);
+        if (res.gistId && res.gistId !== gCfg.gistId) {
+          setGistConfig((prev) => ({ ...prev, gistId: res.gistId }));
+        }
+        setLastSyncedAt(res.syncedAt);
+        setSyncStatus('success');
+        setSyncMessage(
+          `GitHub 同步成功（拉取 ${res.pulledWords} 词 / ${res.pulledProgress} 条复习进度）`
+        );
+        return res;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'GitHub 同步失败';
+        setSyncStatus('error');
+        setSyncMessage(msg);
+        return null;
+      }
+    }
+
+    if (!isSupabaseConfigured(sCfg)) {
       return null;
     }
+
     setSyncStatus('syncing');
-    setSyncMessage('正在同步云端...');
+    setSyncMessage('正在同步 Supabase 云端...');
     try {
-      const res = await syncWithSupabase(cfg, {
+      const res = await syncWithSupabase(sCfg, {
         words: latestRef.current.words,
         progressMap: latestRef.current.progressMap,
         dailyLogs: latestRef.current.dailyLogs,
@@ -147,7 +193,7 @@ export function useVocabStore() {
       setLastSyncedAt(res.syncedAt);
       setSyncStatus('success');
       setSyncMessage(
-        `同步成功（拉取 ${res.pulledWords} 词 / ${res.pulledProgress} 进度）`
+        `Supabase 同步成功（拉取 ${res.pulledWords} 词 / ${res.pulledProgress} 进度）`
       );
       return res;
     } catch (err) {
@@ -159,19 +205,24 @@ export function useVocabStore() {
   }, []);
 
   const scheduleAutoSync = useCallback(() => {
-    if (!isSupabaseConfigured(latestRef.current.supabaseConfig)) return;
+    if (
+      !isGistConfigured(latestRef.current.gistConfig) &&
+      !isSupabaseConfigured(latestRef.current.supabaseConfig)
+    ) {
+      return;
+    }
     if (syncTimerRef.current) {
       window.clearTimeout(syncTimerRef.current);
     }
     syncTimerRef.current = window.setTimeout(() => {
       triggerSync();
-    }, 3000);
+    }, 2500);
   }, [triggerSync]);
 
   // Initial sync on app load if configured
   useEffect(() => {
-    if (isSupabaseConfigured(supabaseConfig)) {
-      triggerSync(supabaseConfig);
+    if (isGistConfigured(gistConfig) || isSupabaseConfigured(supabaseConfig)) {
+      triggerSync(gistConfig, supabaseConfig);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -420,6 +471,8 @@ export function useVocabStore() {
     dailyLogs,
     settings,
     setSettings,
+    gistConfig,
+    setGistConfig,
     supabaseConfig,
     setSupabaseConfig,
     lastSyncedAt,
@@ -434,6 +487,11 @@ export function useVocabStore() {
     exportBackupJson,
     importBackupJson,
     triggerSync,
-    isCloudEnabled: isSupabaseConfigured(supabaseConfig),
+    isCloudEnabled: isGistConfigured(gistConfig) || isSupabaseConfigured(supabaseConfig),
+    cloudProvider: isGistConfigured(gistConfig)
+      ? ('github' as const)
+      : isSupabaseConfigured(supabaseConfig)
+      ? ('supabase' as const)
+      : null,
   };
 }

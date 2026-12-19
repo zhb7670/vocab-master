@@ -84,6 +84,11 @@ export interface SupabaseConfig {
   syncCode: string; // 个人专属同步口令（用于隔离不同设备/用户的数据，无需复杂注册）
 }
 
+export interface GistConfig {
+  token: string;
+  gistId?: string;
+}
+
 export type StudyMode = 'flashcard' | 'cloze' | 'confusable';
 
 export type ActiveTab = 'dashboard' | 'study' | 'library' | 'reading' | 'settings';

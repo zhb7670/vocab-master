@@ -162,6 +162,8 @@ export default function App() {
           <SettingsView
             settings={store.settings}
             onChangeSettings={store.setSettings}
+            gistConfig={store.gistConfig}
+            onChangeGistConfig={store.setGistConfig}
             supabaseConfig={store.supabaseConfig}
             onChangeSupabaseConfig={store.setSupabaseConfig}
             syncStatus={store.syncStatus}

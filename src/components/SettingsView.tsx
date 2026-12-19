@@ -1,19 +1,26 @@
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Cloud,
   Copy,
   Download,
+  ExternalLink,
+  KeyRound,
   RefreshCw,
   Upload,
   Volume2,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { SupabaseConfig, UserSettings } from '../types/vocab';
+import type { GistConfig, SupabaseConfig, UserSettings } from '../types/vocab';
+import { GITHUB_TOKEN_CREATE_URL } from '../utils/gistSync';
 import { SUPABASE_SQL_SCHEMA } from '../utils/supabaseSync';
 
 interface SettingsViewProps {
   settings: UserSettings;
   onChangeSettings: (next: UserSettings) => void;
+  gistConfig: GistConfig;
+  onChangeGistConfig: (next: GistConfig) => void;
   supabaseConfig: SupabaseConfig;
   onChangeSupabaseConfig: (next: SupabaseConfig) => void;
   syncStatus: 'idle' | 'syncing' | 'success' | 'error';
@@ -27,6 +34,8 @@ interface SettingsViewProps {
 export function SettingsView({
   settings,
   onChangeSettings,
+  gistConfig,
+  onChangeGistConfig,
   supabaseConfig,
   onChangeSupabaseConfig,
   syncStatus,
@@ -38,6 +47,7 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [copiedSql, setCopiedSql] = useState(false);
   const [showSql, setShowSql] = useState(false);
+  const [showSupabase, setShowSupabase] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const handleCopySql = async () => {
@@ -64,6 +74,97 @@ export function SettingsView({
 
   return (
     <div className="mx-auto max-w-2xl space-y-5 pb-8">
+      {/* Primary: GitHub Secret Gist Sync */}
+      <section className="rounded-3xl border-2 border-brand-200 bg-white p-5 shadow-card sm:p-6">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="rounded-xl bg-slate-900 p-1.5 text-white">
+              <KeyRound className="h-4 w-4" />
+            </div>
+            <h2 className="text-base font-bold text-slate-900">
+              GitHub 私有 Gist 云同步（推荐 · 手机电脑互通）
+            </h2>
+          </div>
+          {lastSyncedAt > 0 && (
+            <span className="text-[11px] text-slate-400">
+              上次同步：{new Date(lastSyncedAt).toLocaleTimeString()}
+            </span>
+          )}
+        </div>
+
+        <p className="mb-4 text-xs leading-relaxed text-slate-500">
+          无需注册任何新账号！你的单词库、复习进度和打卡记录会加密存放在你自己的 GitHub <strong>私有 Gist</strong> 中（仅自己可见）。手机和电脑填入<strong>同一个 Token</strong> 即可自动查找并实时双向同步。
+        </p>
+
+        {/* Step-by-step quick guide */}
+        <div className="mb-4 rounded-2xl bg-slate-50 p-3.5 text-xs text-slate-600 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <strong>第 1 步：</strong>点击右侧按钮生成专属 Token（已自动勾选 <code className="rounded bg-slate-200 px-1">gist</code> 权限，滑到底部点 <strong>Generate token</strong> 复制）
+            </span>
+            <a
+              href={GITHUB_TOKEN_CREATE_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-slate-800"
+            >
+              <span>一键生成 GitHub Token</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          </div>
+          <div>
+            <strong>第 2 步：</strong>把复制的 <code className="rounded bg-slate-200 px-1">ghp_...</code> 粘贴到下方输入框，点击 <strong>立即双向同步</strong>（换新设备时也只需填这一个 Token）。
+          </div>
+        </div>
+
+        <div className="space-y-3 text-sm">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              GitHub Personal Access Token（仅需 gist 权限）
+            </label>
+            <input
+              type="password"
+              value={gistConfig.token}
+              onChange={(e) =>
+                onChangeGistConfig({ ...gistConfig, token: e.target.value })
+              }
+              placeholder="ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 font-mono text-xs outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
+            />
+          </div>
+
+          {gistConfig.gistId && (
+            <div className="text-[11px] text-slate-400">
+              已自动绑定私有 Gist ID：<span className="font-mono text-slate-600">{gistConfig.gistId}</span>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onManualSync}
+              disabled={syncStatus === 'syncing' || !gistConfig.token.trim()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-brand-700 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
+              <span>{syncStatus === 'syncing' ? '正在双向同步...' : '立即双向同步'}</span>
+            </button>
+          </div>
+
+          {syncMessage && (
+            <div
+              className={`rounded-xl px-3.5 py-2.5 text-xs font-medium ${
+                syncStatus === 'error'
+                  ? 'bg-rose-50 text-rose-700'
+                  : 'bg-emerald-50 text-emerald-700'
+              }`}
+            >
+              {syncMessage}
+            </div>
+          )}
+        </div>
+      </section>
+
       {/* Study & Pronunciation Settings */}
       <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
         <div className="mb-4 flex items-center gap-2">
@@ -153,122 +254,6 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* Supabase Cloud Sync */}
-      <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
-        <div className="mb-2 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Cloud className="h-5 w-5 text-brand-600" />
-            <h2 className="text-base font-bold text-slate-900">手机 + 电脑实时云端同步（Supabase）</h2>
-          </div>
-          {lastSyncedAt > 0 && (
-            <span className="text-[11px] text-slate-400">
-              上次同步：{new Date(lastSyncedAt).toLocaleTimeString()}
-            </span>
-          )}
-        </div>
-        <p className="mb-4 text-xs leading-relaxed text-slate-500">
-          在电脑和手机上填入相同的 Supabase 参数与个人同步口令，两端的复习进度、新增单词和笔记修改会自动双向合并（离线也可使用，联网后自动同步）。
-        </p>
-
-        <div className="space-y-3 text-sm">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600">
-              Supabase Project URL
-            </label>
-            <input
-              value={supabaseConfig.url}
-              onChange={(e) =>
-                onChangeSupabaseConfig({ ...supabaseConfig, url: e.target.value })
-              }
-              placeholder="https://xxxxxxxx.supabase.co"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs outline-none focus:border-brand-500"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600">
-              Supabase Anon Public Key
-            </label>
-            <input
-              type="password"
-              value={supabaseConfig.anonKey}
-              onChange={(e) =>
-                onChangeSupabaseConfig({ ...supabaseConfig, anonKey: e.target.value })
-              }
-              placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs outline-none focus:border-brand-500"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600">
-              个人同步口令（自定义一串复杂字符，手机和电脑填一样的即可）
-            </label>
-            <input
-              value={supabaseConfig.syncCode}
-              onChange={(e) =>
-                onChangeSupabaseConfig({ ...supabaseConfig, syncCode: e.target.value })
-              }
-              placeholder="例如：my-vocab-secret-2026"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-brand-500"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={onManualSync}
-              disabled={syncStatus === 'syncing'}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-xs font-bold text-white hover:bg-brand-700 disabled:opacity-60"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
-              <span>{syncStatus === 'syncing' ? '正在同步...' : '立即双向同步'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowSql((v) => !v)}
-              className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-            >
-              {showSql ? '收起建表 SQL' : '查看首次建表 SQL'}
-            </button>
-          </div>
-
-          {syncMessage && (
-            <div
-              className={`rounded-xl px-3 py-2 text-xs font-medium ${
-                syncStatus === 'error'
-                  ? 'bg-rose-50 text-rose-700'
-                  : 'bg-emerald-50 text-emerald-700'
-              }`}
-            >
-              {syncMessage}
-            </div>
-          )}
-
-          {showSql && (
-            <div className="rounded-2xl border border-slate-200 bg-slate-900 p-3.5 text-slate-100">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-[11px] text-slate-400">
-                  在 Supabase 控制台 → SQL Editor 粘贴运行一次即可
-                </span>
-                <button
-                  type="button"
-                  onClick={handleCopySql}
-                  className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-700"
-                >
-                  {copiedSql ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                  <span>{copiedSql ? '已复制' : '复制 SQL'}</span>
-                </button>
-              </div>
-              <pre className="overflow-x-auto font-mono text-[11px] leading-relaxed text-indigo-200">
-                {SUPABASE_SQL_SCHEMA}
-              </pre>
-            </div>
-          )}
-        </div>
-      </section>
-
       {/* Local JSON Backup */}
       <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
         <h2 className="text-base font-bold text-slate-900">本地数据备份与迁移</h2>
@@ -301,6 +286,113 @@ export function SettingsView({
             className="hidden"
           />
         </div>
+      </section>
+
+      {/* Collapsible Advanced Option: Supabase Cloud Sync */}
+      <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+        <button
+          type="button"
+          onClick={() => setShowSupabase((v) => !v)}
+          className="flex w-full items-center justify-between text-left"
+        >
+          <div className="flex items-center gap-2">
+            <Cloud className="h-4 w-4 text-slate-400" />
+            <span className="text-sm font-bold text-slate-600">备选云同步方案：Supabase 数据库</span>
+          </div>
+          {showSupabase ? (
+            <ChevronUp className="h-4 w-4 text-slate-400" />
+          ) : (
+            <ChevronDown className="h-4 w-4 text-slate-400" />
+          )}
+        </button>
+
+        {showSupabase && (
+          <div className="mt-4 space-y-3 border-t border-slate-100 pt-4 text-sm">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Supabase Project URL
+              </label>
+              <input
+                value={supabaseConfig.url}
+                onChange={(e) =>
+                  onChangeSupabaseConfig({ ...supabaseConfig, url: e.target.value })
+                }
+                placeholder="https://xxxxxxxx.supabase.co"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs outline-none focus:border-brand-500"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Supabase Anon Public Key
+              </label>
+              <input
+                type="password"
+                value={supabaseConfig.anonKey}
+                onChange={(e) =>
+                  onChangeSupabaseConfig({ ...supabaseConfig, anonKey: e.target.value })
+                }
+                placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs outline-none focus:border-brand-500"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                个人同步口令
+              </label>
+              <input
+                value={supabaseConfig.syncCode}
+                onChange={(e) =>
+                  onChangeSupabaseConfig({ ...supabaseConfig, syncCode: e.target.value })
+                }
+                placeholder="例如：my-vocab-secret-2026"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-brand-500"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onManualSync}
+                disabled={syncStatus === 'syncing'}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-4 py-2 text-xs font-bold text-white hover:bg-slate-700"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
+                <span>同步 Supabase</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowSql((v) => !v)}
+                className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                {showSql ? '收起建表 SQL' : '查看首次建表 SQL'}
+              </button>
+            </div>
+
+            {showSql && (
+              <div className="rounded-2xl border border-slate-200 bg-slate-900 p-3.5 text-slate-100">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-[11px] text-slate-400">
+                    在 Supabase 控制台 → SQL Editor 粘贴运行一次即可
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopySql}
+                    className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-700"
+                  >
+                    {copiedSql ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                    <span>{copiedSql ? '已复制' : '复制 SQL'}</span>
+                  </button>
+                </div>
+                <pre className="overflow-x-auto font-mono text-[11px] leading-relaxed text-indigo-200">
+                  {SUPABASE_SQL_SCHEMA}
+                </pre>
+              </div>
+            )}
+          </div>
+        )}
       </section>
     </div>
   );
