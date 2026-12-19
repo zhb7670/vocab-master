@@ -23,10 +23,13 @@ interface SettingsViewProps {
   onChangeGistConfig: (next: GistConfig) => void;
   supabaseConfig: SupabaseConfig;
   onChangeSupabaseConfig: (next: SupabaseConfig) => void;
-  syncStatus: 'idle' | 'syncing' | 'success' | 'error';
-  syncMessage: string;
+  gistStatus: 'idle' | 'syncing' | 'success' | 'error';
+  gistMessage: string;
+  supabaseStatus: 'idle' | 'syncing' | 'success' | 'error';
+  supabaseMessage: string;
   lastSyncedAt: number;
-  onManualSync: () => void;
+  onSyncGithub: () => void;
+  onSyncSupabase: () => void;
   onExportBackup: () => void;
   onImportBackup: (jsonText: string) => void;
 }
@@ -38,16 +41,19 @@ export function SettingsView({
   onChangeGistConfig,
   supabaseConfig,
   onChangeSupabaseConfig,
-  syncStatus,
-  syncMessage,
+  gistStatus,
+  gistMessage,
+  supabaseStatus,
+  supabaseMessage,
   lastSyncedAt,
-  onManualSync,
+  onSyncGithub,
+  onSyncSupabase,
   onExportBackup,
   onImportBackup,
 }: SettingsViewProps) {
   const [copiedSql, setCopiedSql] = useState(false);
   const [showSql, setShowSql] = useState(false);
-  const [showSupabase, setShowSupabase] = useState(false);
+  const [showSupabase, setShowSupabase] = useState(true);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const handleCopySql = async () => {
@@ -142,24 +148,24 @@ export function SettingsView({
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <button
               type="button"
-              onClick={onManualSync}
-              disabled={syncStatus === 'syncing' || !gistConfig.token.trim()}
+              onClick={onSyncGithub}
+              disabled={gistStatus === 'syncing' || !gistConfig.token.trim()}
               className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-brand-700 disabled:opacity-50"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
-              <span>{syncStatus === 'syncing' ? '正在双向同步...' : '立即双向同步'}</span>
+              <RefreshCw className={`h-3.5 w-3.5 ${gistStatus === 'syncing' ? 'animate-spin' : ''}`} />
+              <span>{gistStatus === 'syncing' ? '正在同步 GitHub...' : '立即同步 GitHub'}</span>
             </button>
           </div>
 
-          {syncMessage && (
+          {gistMessage && (
             <div
               className={`rounded-xl px-3.5 py-2.5 text-xs font-medium ${
-                syncStatus === 'error'
+                gistStatus === 'error'
                   ? 'bg-rose-50 text-rose-700'
                   : 'bg-emerald-50 text-emerald-700'
               }`}
             >
-              {syncMessage}
+              {gistMessage}
             </div>
           )}
         </div>
@@ -297,7 +303,9 @@ export function SettingsView({
         >
           <div className="flex items-center gap-2">
             <Cloud className="h-4 w-4 text-slate-400" />
-            <span className="text-sm font-bold text-slate-600">备选云同步方案：Supabase 数据库</span>
+            <span className="text-sm font-bold text-slate-700">
+              双云互备：Supabase 云数据库同步（可与 GitHub 共存）
+            </span>
           </div>
           {showSupabase ? (
             <ChevronUp className="h-4 w-4 text-slate-400" />
@@ -354,12 +362,12 @@ export function SettingsView({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={onManualSync}
-                disabled={syncStatus === 'syncing'}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-4 py-2 text-xs font-bold text-white hover:bg-slate-700"
+                onClick={onSyncSupabase}
+                disabled={supabaseStatus === 'syncing'}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-4 py-2 text-xs font-bold text-white hover:bg-slate-700 disabled:opacity-50"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
-                <span>同步 Supabase</span>
+                <RefreshCw className={`h-3.5 w-3.5 ${supabaseStatus === 'syncing' ? 'animate-spin' : ''}`} />
+                <span>{supabaseStatus === 'syncing' ? '正在同步 Supabase...' : '立即同步 Supabase'}</span>
               </button>
 
               <button
@@ -370,6 +378,18 @@ export function SettingsView({
                 {showSql ? '收起建表 SQL' : '查看首次建表 SQL'}
               </button>
             </div>
+
+            {supabaseMessage && (
+              <div
+                className={`rounded-xl px-3.5 py-2.5 text-xs font-medium ${
+                  supabaseStatus === 'error'
+                    ? 'bg-rose-50 text-rose-700'
+                    : 'bg-emerald-50 text-emerald-700'
+                }`}
+              >
+                {supabaseMessage}
+              </div>
+            )}
 
             {showSql && (
               <div className="rounded-2xl border border-slate-200 bg-slate-900 p-3.5 text-slate-100">

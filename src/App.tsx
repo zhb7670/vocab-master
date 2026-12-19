@@ -97,7 +97,13 @@ export default function App() {
                 ) : (
                   <Cloud className="h-3.5 w-3.5" />
                 )}
-                <span>{store.syncStatus === 'syncing' ? '同步中' : '云同步'}</span>
+                <span>
+                  {store.syncStatus === 'syncing'
+                    ? '同步中'
+                    : store.isDualCloud
+                    ? '双云同步'
+                    : '云同步'}
+                </span>
               </button>
             ) : (
               <button
@@ -166,10 +172,13 @@ export default function App() {
             onChangeGistConfig={store.setGistConfig}
             supabaseConfig={store.supabaseConfig}
             onChangeSupabaseConfig={store.setSupabaseConfig}
-            syncStatus={store.syncStatus}
-            syncMessage={store.syncMessage}
+            gistStatus={store.gistStatus}
+            gistMessage={store.gistMessage}
+            supabaseStatus={store.supabaseStatus}
+            supabaseMessage={store.supabaseMessage}
             lastSyncedAt={store.lastSyncedAt}
-            onManualSync={() => store.triggerSync()}
+            onSyncGithub={() => store.triggerSync('github')}
+            onSyncSupabase={() => store.triggerSync('supabase')}
             onExportBackup={store.exportBackupJson}
             onImportBackup={store.importBackupJson}
           />

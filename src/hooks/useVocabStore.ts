@@ -97,6 +97,10 @@ export function useVocabStore() {
   );
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'success' | 'error'>('idle');
   const [syncMessage, setSyncMessage] = useState<string>('');
+  const [gistStatus, setGistStatus] = useState<'idle' | 'syncing' | 'success' | 'error'>('idle');
+  const [gistMessage, setGistMessage] = useState<string>('');
+  const [supabaseStatus, setSupabaseStatus] = useState<'idle' | 'syncing' | 'success' | 'error'>('idle');
+  const [supabaseMessage, setSupabaseMessage] = useState<string>('');
 
   // Persist to localStorage
   useEffect(() => {
@@ -139,70 +143,116 @@ export function useVocabStore() {
 
   const syncTimerRef = useRef<number | null>(null);
 
-  const triggerSync = useCallback(async (overrideGist?: GistConfig, overrideSupabase?: SupabaseConfig) => {
-    const gCfg = overrideGist ?? latestRef.current.gistConfig;
-    const sCfg = overrideSupabase ?? latestRef.current.supabaseConfig;
+  const triggerSync = useCallback(
+    async (
+      target: 'all' | 'github' | 'supabase' = 'all',
+      overrideGist?: GistConfig,
+      overrideSupabase?: SupabaseConfig
+    ) => {
+      const gCfg = overrideGist ?? latestRef.current.gistConfig;
+      const sCfg = overrideSupabase ?? latestRef.current.supabaseConfig;
 
-    // Prefer GitHub Secret Gist if configured
-    if (isGistConfigured(gCfg)) {
-      setSyncStatus('syncing');
-      setSyncMessage('正在与 GitHub 私有 Gist 双向同步...');
-      try {
-        const res = await syncWithGitHubGist(gCfg, {
-          words: latestRef.current.words,
-          passages: latestRef.current.passages,
-          progressMap: latestRef.current.progressMap,
-          dailyLogs: latestRef.current.dailyLogs,
-        });
-        setWords(res.merged.words);
-        setPassages(res.merged.passages);
-        setProgressMap(res.merged.progressMap);
-        setDailyLogs(res.merged.dailyLogs);
-        if (res.gistId && res.gistId !== gCfg.gistId) {
-          setGistConfig((prev) => ({ ...prev, gistId: res.gistId }));
+      const runGithub = (target === 'all' || target === 'github') && isGistConfigured(gCfg);
+      const runSupabase = (target === 'all' || target === 'supabase') && isSupabaseConfigured(sCfg);
+
+      if (!runGithub && !runSupabase) {
+        if (target === 'github') {
+          setGistStatus('error');
+          setGistMessage('请先填写 GitHub Personal Access Token');
+        } else if (target === 'supabase') {
+          setSupabaseStatus('error');
+          setSupabaseMessage('请先完整填写 Supabase URL、Anon Key 和个人同步口令');
         }
-        setLastSyncedAt(res.syncedAt);
-        setSyncStatus('success');
-        setSyncMessage(
-          `GitHub 同步成功（拉取 ${res.pulledWords} 词 / ${res.pulledProgress} 条复习进度）`
-        );
-        return res;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'GitHub 同步失败';
-        setSyncStatus('error');
-        setSyncMessage(msg);
         return null;
       }
-    }
 
-    if (!isSupabaseConfigured(sCfg)) {
-      return null;
-    }
+      setSyncStatus('syncing');
+      setSyncMessage('正在云端同步...');
 
-    setSyncStatus('syncing');
-    setSyncMessage('正在同步 Supabase 云端...');
-    try {
-      const res = await syncWithSupabase(sCfg, {
-        words: latestRef.current.words,
-        progressMap: latestRef.current.progressMap,
-        dailyLogs: latestRef.current.dailyLogs,
-      });
-      setWords(res.merged.words);
-      setProgressMap(res.merged.progressMap);
-      setDailyLogs(res.merged.dailyLogs);
-      setLastSyncedAt(res.syncedAt);
-      setSyncStatus('success');
-      setSyncMessage(
-        `Supabase 同步成功（拉取 ${res.pulledWords} 词 / ${res.pulledProgress} 进度）`
-      );
-      return res;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '同步失败';
-      setSyncStatus('error');
-      setSyncMessage(msg);
-      return null;
-    }
-  }, []);
+      let curWords = latestRef.current.words;
+      let curPassages = latestRef.current.passages;
+      let curProgress = latestRef.current.progressMap;
+      let curLogs = latestRef.current.dailyLogs;
+
+      let anySuccess = false;
+      const summaryParts: string[] = [];
+
+      // 1. Sync GitHub Secret Gist
+      if (runGithub) {
+        setGistStatus('syncing');
+        setGistMessage('正在连接 GitHub 私有 Gist...');
+        try {
+          const res = await syncWithGitHubGist(gCfg, {
+            words: curWords,
+            passages: curPassages,
+            progressMap: curProgress,
+            dailyLogs: curLogs,
+          });
+          curWords = res.merged.words;
+          curPassages = res.merged.passages;
+          curProgress = res.merged.progressMap;
+          curLogs = res.merged.dailyLogs;
+          if (res.gistId && res.gistId !== gCfg.gistId) {
+            setGistConfig((prev) => ({ ...prev, gistId: res.gistId }));
+          }
+          setGistStatus('success');
+          setGistMessage(
+            `GitHub 同步成功（拉取 ${res.pulledWords} 词 / ${res.pulledProgress} 条复习进度）`
+          );
+          summaryParts.push('GitHub 成功');
+          anySuccess = true;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'GitHub 同步失败';
+          setGistStatus('error');
+          setGistMessage(msg);
+          summaryParts.push('GitHub 失败');
+        }
+      }
+
+      // 2. Sync Supabase (uses latest merged snapshot so both clouds stay identical!)
+      if (runSupabase) {
+        setSupabaseStatus('syncing');
+        setSupabaseMessage('正在连接 Supabase 数据库...');
+        try {
+          const res = await syncWithSupabase(sCfg, {
+            words: curWords,
+            progressMap: curProgress,
+            dailyLogs: curLogs,
+          });
+          curWords = res.merged.words;
+          curProgress = res.merged.progressMap;
+          curLogs = res.merged.dailyLogs;
+          setSupabaseStatus('success');
+          setSupabaseMessage(
+            `Supabase 同步成功（拉取 ${res.pulledWords} 词 / ${res.pulledProgress} 条复习进度）`
+          );
+          summaryParts.push('Supabase 成功');
+          anySuccess = true;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Supabase 同步失败';
+          setSupabaseStatus('error');
+          setSupabaseMessage(msg);
+          summaryParts.push('Supabase 失败');
+        }
+      }
+
+      if (anySuccess) {
+        setWords(curWords);
+        setPassages(curPassages);
+        setProgressMap(curProgress);
+        setDailyLogs(curLogs);
+        setLastSyncedAt(Date.now());
+        setSyncStatus('success');
+        setSyncMessage(summaryParts.join(' · '));
+      } else {
+        setSyncStatus('error');
+        setSyncMessage(summaryParts.join(' · ') || '同步失败');
+      }
+
+      return anySuccess;
+    },
+    []
+  );
 
   const scheduleAutoSync = useCallback(() => {
     if (
@@ -215,14 +265,14 @@ export function useVocabStore() {
       window.clearTimeout(syncTimerRef.current);
     }
     syncTimerRef.current = window.setTimeout(() => {
-      triggerSync();
+      triggerSync('all');
     }, 2500);
   }, [triggerSync]);
 
   // Initial sync on app load if configured
   useEffect(() => {
     if (isGistConfigured(gistConfig) || isSupabaseConfigured(supabaseConfig)) {
-      triggerSync(gistConfig, supabaseConfig);
+      triggerSync('all', gistConfig, supabaseConfig);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -478,6 +528,10 @@ export function useVocabStore() {
     lastSyncedAt,
     syncStatus,
     syncMessage,
+    gistStatus,
+    gistMessage,
+    supabaseStatus,
+    supabaseMessage,
     stats,
     recordReview,
     upsertWord,
@@ -488,10 +542,6 @@ export function useVocabStore() {
     importBackupJson,
     triggerSync,
     isCloudEnabled: isGistConfigured(gistConfig) || isSupabaseConfigured(supabaseConfig),
-    cloudProvider: isGistConfigured(gistConfig)
-      ? ('github' as const)
-      : isSupabaseConfigured(supabaseConfig)
-      ? ('supabase' as const)
-      : null,
+    isDualCloud: isGistConfigured(gistConfig) && isSupabaseConfigured(supabaseConfig),
   };
 }
